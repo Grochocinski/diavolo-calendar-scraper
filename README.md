@@ -22,6 +22,15 @@ Google Calendar polls the URL roughly every 12-24 hours, so updates will appear 
 Requires [uv](https://docs.astral.sh/uv/).
 
 ```bash
-uv run python download_page.py   # fetch HTML to diavolo_page.html
-uv run python parse_schedule.py  # parse HTML into diavolo_schedule.ics
+uv run python src/download_page.py   # fetch HTML to diavolo_page.html
+uv run python src/parse_schedule.py  # parse HTML into diavolo_schedule.ics
+```
+
+## Development
+
+```bash
+uv sync
+uv run ruff check .
+uv run ty check
+uv run pytest
 ```

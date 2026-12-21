@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from parse_schedule import _fixup_ics, _parse_time, parse_schedule, VTIMEZONE_NEW_YORK
+from parse_schedule import VTIMEZONE_NEW_YORK, _fixup_ics, _parse_time, parse_schedule
 
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
 SAMPLE_HTML = FIXTURES_DIR / "sample_schedule.html"
