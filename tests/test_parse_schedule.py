@@ -1,11 +1,40 @@
+import json
+import re
 from pathlib import Path
 
 import pytest
+from ics import Calendar, Event
 
 from parse_schedule import VTIMEZONE_NEW_YORK, _fixup_ics, _parse_time, parse_schedule
 
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
-SAMPLE_HTML = FIXTURES_DIR / "sample_schedule.html"
+SNAPSHOT_HTML = FIXTURES_DIR / "website_snapshot_20261220.html"
+EXPECTED_JSON = FIXTURES_DIR / "website_snapshot_20261220_expected.json"
+
+
+def _serialize_event(event: Event) -> dict[str, object]:
+    assert event.begin is not None
+    assert event.end is not None
+    if event.all_day:
+        begin = event.begin.date().isoformat()
+        end = event.end.date().isoformat()
+    else:
+        begin = event.begin.isoformat()
+        end = event.end.isoformat()
+    return {
+        "begin": begin,
+        "end": end,
+        "all_day": event.all_day,
+        "summary": event.summary,
+        "description": event.description,
+        "location": event.location,
+    }
+
+
+def _strip_dtstamp(ics_text: str) -> str:
+    return "\r\n".join(
+        line for line in ics_text.split("\r\n") if not line.startswith("DTSTAMP:")
+    )
 
 
 class TestParseTime:
@@ -59,13 +88,16 @@ class TestFixupIcs:
 
     def test_tzid_leading_slash_removed(self) -> None:
         vtimezone = "BEGIN:VTIMEZONE\r\nTZID:America/New_York\r\nEND:VTIMEZONE\r\n"
-        ics = self._minimal_ics(vtimezone=vtimezone, extra_body=(
-            "BEGIN:VEVENT\r\n"
-            "DTSTART;TZID=/America/New_York:20260115T160000\r\n"
-            "DTEND;TZID=/America/New_York:20260115T220000\r\n"
-            "END:VEVENT\r\n"
-        ))
-        result = _fixup_ics(ics, "America/New_York")
+        ics = self._minimal_ics(
+            vtimezone=vtimezone,
+            extra_body=(
+                "BEGIN:VEVENT\r\n"
+                "DTSTART;TZID=/America/New_York:20260115T160000\r\n"
+                "DTEND;TZID=/America/New_York:20260115T220000\r\n"
+                "END:VEVENT\r\n"
+            ),
+        )
+        result = _fixup_ics(ics)
         assert "TZID=/America/New_York" not in result
         assert "TZID=America/New_York" in result
 
@@ -79,10 +111,8 @@ class TestFixupIcs:
             "END:STANDARD\r\n"
             "END:VTIMEZONE\r\n"
         )
-        result = _fixup_ics(self._minimal_ics(vtimezone=vtimezone), "America/New_York")
+        result = _fixup_ics(self._minimal_ics(vtimezone=vtimezone))
         assert VTIMEZONE_NEW_YORK in result
-        # The input STANDARD block had no DTSTART; the canonical one does.
-        # If replacement worked, the bare BEGIN:STANDARD\r\nTZOFFSETFROM sequence is gone.
         assert "BEGIN:STANDARD\r\nTZOFFSETFROM" not in result
 
     def test_xwr_properties_moved_after_prodid(self) -> None:
@@ -91,67 +121,120 @@ class TestFixupIcs:
             "X-WR-CALNAME:Diavolo Disc Golf\r\n"
             "X-WR-TIMEZONE:America/New_York\r\n"
         )
-        ics = self._minimal_ics(vtimezone=vtimezone, extra_body=extra)
-        result = _fixup_ics(ics, "America/New_York")
+        result = _fixup_ics(self._minimal_ics(vtimezone=vtimezone, extra_body=extra))
         prodid_pos = result.index("PRODID:")
         xwr_pos = result.index("X-WR-")
         version_pos = result.index("VERSION:")
         assert prodid_pos < xwr_pos < version_pos
 
+    def test_no_xwr_properties_leaves_no_blank_line(self) -> None:
+        result = _fixup_ics(self._minimal_ics())
+        assert "\r\n\r\n" not in result
 
-class TestParseSchedule:
-    def test_all_day_event(self, tmp_path: Path) -> None:
-        """01/04 Open Flex has no time range and should be an all-day event."""
-        ics_path = tmp_path / "output.ics"
-        parse_schedule(SAMPLE_HTML, ics_path)
-        content = ics_path.read_text()
-        assert "20260104" in content
-        assert "VALUE=DATE" in content
 
-    def test_closed_course_event(self, tmp_path: Path) -> None:
-        """03/21 Closed Course should appear in the summary."""
-        ics_path = tmp_path / "output.ics"
-        parse_schedule(SAMPLE_HTML, ics_path)
-        content = ics_path.read_text()
-        assert "20260321" in content
-        assert "Closed Course" in content
+class TestWebsiteSnapshot:
+    """End-to-end snapshot tests against a point-in-time capture of carync.gov (2026-12-20)."""
 
-    def test_timed_event(self, tmp_path: Path) -> None:
-        """05/07 (4pm-10pm) should produce explicit DTSTART/DTEND timestamps."""
-        ics_path = tmp_path / "output.ics"
-        parse_schedule(SAMPLE_HTML, ics_path)
-        content = ics_path.read_text()
-        assert "20260507T160000" in content
-        assert "20260507T220000" in content
+    def test_all_events_match_expected_manifest(self, tmp_path: Path) -> None:
+        ics_path = tmp_path / "diavolo_schedule.ics"
+        parse_schedule(SNAPSHOT_HTML, ics_path)
 
-    def test_middle_creek_course_detection(self, tmp_path: Path) -> None:
-        """Events ending with '| Middle Creek' should use the Middle Creek course."""
-        ics_path = tmp_path / "output.ics"
-        parse_schedule(SAMPLE_HTML, ics_path)
-        content = ics_path.read_text()
-        assert "Middle Creek" in content
-        assert "151 Middle Creek Park Ave" in content
+        cal = Calendar(ics_path.read_text(encoding="utf-8"))
+        actual = sorted(
+            (_serialize_event(e) for e in cal.events),
+            key=lambda e: (str(e["begin"]), str(e["summary"])),
+        )
+        expected = json.loads(EXPECTED_JSON.read_text(encoding="utf-8"))
 
-    def test_plain_text_status_parsed(self, tmp_path: Path) -> None:
-        """07/22 has 'Open Flex' as plain text (no span) and should still parse."""
-        ics_path = tmp_path / "output.ics"
-        parse_schedule(SAMPLE_HTML, ics_path)
-        content = ics_path.read_text()
-        assert "20260722" in content
+        assert len(actual) == len(expected) == 51
+        assert actual == expected
 
-    def test_overnight_event_end_advances_one_day(self, tmp_path: Path) -> None:
-        """08/27 (4pm-12am): end time 12am is before start, so it should roll to next day."""
-        ics_path = tmp_path / "output.ics"
-        parse_schedule(SAMPLE_HTML, ics_path)
-        content = ics_path.read_text()
-        assert "20260827T160000" in content
-        assert "20260828T000000" in content
+    def test_rfc5545_structure_and_metadata(self, tmp_path: Path) -> None:
+        ics_path = tmp_path / "diavolo_schedule.ics"
+        parse_schedule(SNAPSHOT_HTML, ics_path)
+        raw_bytes = ics_path.read_bytes()
+        text = raw_bytes.decode("utf-8")
 
+        # RFC 5545 requires CRLF line endings everywhere (no bare LF).
+        assert b"\r\n" in raw_bytes
+        assert b"\n" not in raw_bytes.replace(b"\r\n", b"")
+
+        assert "X-WR-CALNAME:Diavolo Disc Golf\r\n" in text
+        assert "X-WR-TIMEZONE:America/New_York\r\n" in text
+        assert VTIMEZONE_NEW_YORK in text
+        assert "TZID=/America/" not in text
+        # Footer "Updated on 01/22/2021" must not be picked up as a schedule event.
+        assert "20210122" not in text
+
+    def test_uids_are_unique_and_deterministic(self, tmp_path: Path) -> None:
+        first_path = tmp_path / "first.ics"
+        second_path = tmp_path / "second.ics"
+        parse_schedule(SNAPSHOT_HTML, first_path)
+        parse_schedule(SNAPSHOT_HTML, second_path)
+
+        first_text = first_path.read_text(encoding="utf-8")
+        second_text = second_path.read_text(encoding="utf-8")
+        assert _strip_dtstamp(first_text) == _strip_dtstamp(second_text)
+
+        cal = Calendar(first_text)
+        uids = [e.uid for e in cal.events]
+        assert len(uids) == len(set(uids)) == 51
+        for uid in uids:
+            assert uid is not None
+            assert re.fullmatch(r"[0-9a-f]{16}@diavolo-calendar-scraper", uid)
+
+
+class TestEdgeCases:
     def test_no_events_exits_nonzero(self, tmp_path: Path) -> None:
-        """An HTML page with no schedule rows should exit with a non-zero code."""
         empty_html = tmp_path / "empty.html"
-        empty_html.write_text("<html><body><p>No schedule here.</p></body></html>")
-        ics_path = tmp_path / "output.ics"
+        empty_html.write_text("<html><body><p>No schedule here.</p></body></html>", encoding="utf-8")
         with pytest.raises(SystemExit) as exc_info:
-            parse_schedule(empty_html, ics_path)
+            parse_schedule(empty_html, tmp_path / "out.ics")
         assert exc_info.value.code != 0
+
+    def test_same_day_same_course_events_get_distinct_uids(self, tmp_path: Path) -> None:
+        html = tmp_path / "dup.html"
+        html.write_text(
+            "<html><body><h3>2026 Schedule</h3><div>"
+            "<div>06/10 | Closed Course | (8am-12pm) Morning Session</div>"
+            "<div>06/10 | Open Flex | (1pm-5pm) Afternoon Session</div>"
+            "</div></body></html>",
+            encoding="utf-8",
+        )
+        ics_path = tmp_path / "out.ics"
+        parse_schedule(html, ics_path)
+        cal = Calendar(ics_path.read_text(encoding="utf-8"))
+        assert len(cal.events) == 2
+        assert len({e.uid for e in cal.events}) == 2
+
+    def test_invalid_date_is_skipped(self, tmp_path: Path) -> None:
+        html = tmp_path / "bad_date.html"
+        html.write_text(
+            "<html><body><h3>2026 Schedule</h3><div>"
+            "<div>02/30 | Closed Course | Impossible Date</div>"
+            "<div>03/01 | Open Flex | Valid Event</div>"
+            "</div></body></html>",
+            encoding="utf-8",
+        )
+        ics_path = tmp_path / "out.ics"
+        parse_schedule(html, ics_path)
+        cal = Calendar(ics_path.read_text(encoding="utf-8"))
+        assert len(cal.events) == 1
+        assert cal.events[0].description == "Valid Event"
+
+    def test_mid_description_time_range_collapses_whitespace(self, tmp_path: Path) -> None:
+        html = tmp_path / "mid_time.html"
+        html.write_text(
+            "<html><body><h3>2026 Schedule</h3><div>"
+            "<div>05/01 | Closed Course | League 4:30pm-9:15pm Night Round</div>"
+            "</div></body></html>",
+            encoding="utf-8",
+        )
+        ics_path = tmp_path / "out.ics"
+        parse_schedule(html, ics_path)
+        cal = Calendar(ics_path.read_text(encoding="utf-8"))
+        assert len(cal.events) == 1
+        event = cal.events[0]
+        assert event.begin is not None and event.begin.isoformat() == "2026-05-01T16:30:00-04:00"
+        assert event.end is not None and event.end.isoformat() == "2026-05-01T21:15:00-04:00"
+        assert event.description == "League Night Round"
