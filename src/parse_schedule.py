@@ -88,13 +88,13 @@ def parse_schedule(
     # The parent div groups several rows; extracting text with "|" as a
     # separator gives us pipe-delimited fields we can split on date
     # boundaries to recover individual entries.
-    date_divs = soup.find_all(
-        string=lambda t: t and re.match(r"\s*\d{2}/\d{2}\s*\|", t)
-    )
+    date_divs = soup.find_all(string=re.compile(r"\s*\d{2}/\d{2}\s*\|"))
 
     seen_parents: set[int] = set()
     raw_rows: list[str] = []
     for text_node in date_divs:
+        if text_node.parent is None or text_node.parent.parent is None:
+            continue
         parent = text_node.parent.parent
         pid = id(parent)
         if pid in seen_parents:
@@ -165,10 +165,11 @@ def parse_schedule(
             end_time = _parse_time(time_match.group(2))
             if start_time is not None and end_time is not None:
                 tz = ZoneInfo(CONFIG["timezone"])
-                event.begin = date_obj.replace(hour=start_time[0], minute=start_time[1], tzinfo=tz)
+                start_dt = date_obj.replace(hour=start_time[0], minute=start_time[1], tzinfo=tz)
                 end_dt = date_obj.replace(hour=end_time[0], minute=end_time[1], tzinfo=tz)
-                if end_dt <= event.begin:
+                if end_dt <= start_dt:
                     end_dt += timedelta(days=1)
+                event.begin = start_dt
                 event.end = end_dt
                 description = re.sub(time_pat, " ", description, count=1, flags=re.IGNORECASE).strip()
             else:
