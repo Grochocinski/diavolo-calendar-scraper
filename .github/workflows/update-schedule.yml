@@ -3,7 +3,12 @@ name: Update Diavolo Schedule
 on:
   schedule:
     - cron: "0 12 * * *" # noon UTC daily
-  workflow_dispatch: # allow manual runs
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Bypass the >20% dropped-events safety guard (use after reviewing year cutovers or format changes)"
+        type: boolean
+        default: false
 
 concurrency:
   group: update-schedule
@@ -32,7 +37,14 @@ jobs:
         run: uv run --frozen --no-dev python src/download_page.py
 
       - name: Parse schedule
-        run: uv run --frozen --no-dev python src/parse_schedule.py
+        env:
+          FORCE_UPDATE: ${{ inputs.force == true }}
+        run: |
+          if [ "$FORCE_UPDATE" = "true" ]; then
+            uv run --frozen --no-dev python src/parse_schedule.py --force
+          else
+            uv run --frozen --no-dev python src/parse_schedule.py
+          fi
 
       - name: Commit updated schedule
         run: |
