@@ -8,8 +8,8 @@ from ics import Calendar, Event
 from parse_schedule import VTIMEZONE_NEW_YORK, _fixup_ics, _parse_time, parse_schedule
 
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
-SNAPSHOT_HTML = FIXTURES_DIR / "carync_2026_snapshot.html"
-EXPECTED_JSON = FIXTURES_DIR / "carync_2026_expected.json"
+SNAPSHOT_HTML = FIXTURES_DIR / "website_snapshot_20261220.html"
+EXPECTED_JSON = FIXTURES_DIR / "website_snapshot_20261220_expected.json"
 
 
 def _serialize_event(event: Event) -> dict[str, object]:
@@ -132,10 +132,10 @@ class TestFixupIcs:
         assert "\r\n\r\n" not in result
 
 
-class TestLiveSnapshot2026:
-    """End-to-end snapshot tests against the real 2026 carync.gov webpage."""
+class TestWebsiteSnapshot:
+    """End-to-end snapshot tests against a point-in-time capture of carync.gov (2026-12-20)."""
 
-    def test_all_51_events_match_expected_manifest(self, tmp_path: Path) -> None:
+    def test_all_events_match_expected_manifest(self, tmp_path: Path) -> None:
         ics_path = tmp_path / "diavolo_schedule.ics"
         parse_schedule(SNAPSHOT_HTML, ics_path)
 
