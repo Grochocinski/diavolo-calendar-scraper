@@ -24,6 +24,7 @@ Requires [uv](https://docs.astral.sh/uv/).
 ```bash
 uv run python src/download_page.py   # fetch HTML to diavolo_page.html
 uv run python src/parse_schedule.py  # parse HTML into diavolo_schedule.ics
+uv run python src/parse_schedule.py --force  # bypass >20% dropped-events safety guard
 ```
 
 ## Development
