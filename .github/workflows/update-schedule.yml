@@ -9,6 +9,10 @@ on:
         description: "Bypass the >20% dropped-events safety guard (use after reviewing year cutovers or format changes)"
         type: boolean
         default: false
+      use_exit_node:
+        description: "Force downloading via the Tailscale exit-node fallback"
+        type: boolean
+        default: false
 
 concurrency:
   group: update-schedule
@@ -16,6 +20,7 @@ concurrency:
 
 permissions:
   contents: write
+  id-token: write
 
 jobs:
   scrape:
@@ -34,7 +39,28 @@ jobs:
         run: uv sync --locked --no-dev
 
       - name: Download page
+        id: download
+        if: inputs.use_exit_node != true
+        continue-on-error: true
         run: uv run --frozen --no-dev python src/download_page.py
+
+      - name: Join tailnet exit node (fallback)
+        id: tailscale
+        if: inputs.use_exit_node == true || steps.download.outcome == 'failure'
+        uses: tailscale/github-action@v4
+        with:
+          oauth-client-id: ${{ vars.TS_EXIT_OIDC_CLIENT_ID }}
+          audience: api.tailscale.com/${{ vars.TS_EXIT_OIDC_CLIENT_ID }}
+          tags: tag:ci-exit
+          args: --exit-node=raleigh --exit-node-allow-lan-access=true
+
+      - name: Download page via exit node
+        if: inputs.use_exit_node == true || steps.download.outcome == 'failure'
+        run: uv run --frozen --no-dev python src/download_page.py
+
+      - name: Disable exit node
+        if: steps.tailscale.outcome == 'success' && always()
+        run: sudo tailscale set --exit-node=
 
       - name: Parse schedule
         env:
